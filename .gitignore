@@ -1,0 +1,7 @@
+roundsave.db
+__pycache__/
+*.pyc
+page_a.txt
+page_b.txt
+part1.py
+fixdemo.py

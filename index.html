@@ -1,0 +1,150 @@
+
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoundSave</title>
+<style>
+ body{font-family:Segoe UI,Arial,sans-serif;background:#f4f6f8;margin:0;padding:16px}
+ .card{max-width:420px;margin:0 auto 14px;background:#fff;border-radius:14px;padding:18px;box-shadow:0 2px 8px #0001}
+ h1{margin:0 0 4px;color:#0b7a4b} .big{font-size:36px;font-weight:700;color:#0b7a4b}
+ input,select,button{width:100%;padding:12px;margin-top:8px;font-size:16px;border-radius:8px;border:1px solid #ccc;box-sizing:border-box}
+ button{background:#0b7a4b;color:#fff;border:0;cursor:pointer}
+ button.alt{background:#fff;color:#0b7a4b;border:1px solid #0b7a4b}
+ table{width:100%;border-collapse:collapse;font-size:14px} td,th{padding:6px;text-align:left;border-bottom:1px solid #eee}
+ .msg{margin-top:8px;color:#0b7a4b;font-weight:600}
+ .bar{height:14px;background:#e3e8ec;border-radius:8px;overflow:hidden;margin-top:8px}
+ .fill{height:100%;background:#0b7a4b;width:0%}
+ .row{display:flex;justify-content:space-between;padding:4px 0}
+</style></head><body>
+<div class="card"><h1>RoundSave</h1>Save without thinking</div>
+
+<div class="card"><div>Wallet balance</div><div class="big" id="bal">Rs. 0</div>
+ <div id="month"></div></div>
+
+<div class="card"><b>Make a UPI payment (simulated)</b>
+ <input id="amt" type="number" placeholder="Amount, e.g. 180">
+ <select id="step"><option value="10">Round up to next Rs. 10</option>
+ <option value="50">Round up to next Rs. 50</option>
+ <option value="100" selected>Round up to next Rs. 100</option></select>
+ <button onclick="pay()">Pay</button><div class="msg" id="msg"></div></div>
+
+<div class="card"><b>Savings goal</b>
+ <div id="goaltxt">No goal set</div>
+ <div class="bar"><div class="fill" id="gfill"></div></div>
+ <input id="gname" placeholder="Goal name, e.g. New Phone">
+ <input id="gtarget" type="number" placeholder="Target amount, e.g. 15000">
+ <button class="alt" onclick="setGoal()">Set goal</button></div>
+
+<div class="card"><b>Withdraw to bank</b>
+ <input id="wamt" type="number" placeholder="Amount to withdraw">
+ <button class="alt" onclick="withdraw()">Withdraw</button>
+ <div class="msg" id="wmsg"></div></div>
+
+<div class="card"><b>Month-end report</b>
+ <div id="rep">Loading...</div>
+ <button class="alt" onclick="exportCsv()">Download CSV</button></div>
+
+<div class="card"><b>Recent payments</b><table id="hist"></table></div>
+<script>
+const month=new Date().toISOString().slice(0,7);
+async function load(){
+ const d=await (await fetch('/summary')).json();
+ document.getElementById('bal').textContent='Rs. '+d.balance;
+ document.getElementById('month').textContent='This month: Rs. '+d.month_saved+' saved in '+d.month_count+' payments';
+ let h='<tr><th>Paid</th><th>Rounded</th><th>Saved</th></tr>';
+ d.history.forEach(x=>{h+='<tr><td>Rs. '+x.paid+'</td><td>Rs. '+x.rounded+'</td><td>Rs. '+x.saved+'</td></tr>'});
+ document.getElementById('hist').innerHTML=h;
+ const g=await (await fetch('/goal')).json();
+ if(g.set){
+  document.getElementById('goaltxt').textContent=g.name+': Rs. '+g.balance+' of Rs. '+g.target+' ('+g.percent+'%)';
+  document.getElementById('gfill').style.width=g.percent+'%';
+ }
+ const r=await (await fetch('/report/'+month)).json();
+ document.getElementById('rep').innerHTML=
+  '<div class="row"><span>Month</span><b>'+r.month+'</b></div>'+
+  '<div class="row"><span>Payments</span><b>'+r.payments+'</b></div>'+
+  '<div class="row"><span>Total saved</span><b>Rs. '+r.total_saved+'</b></div>'+
+  '<div class="row"><span>Average per payment</span><b>Rs. '+r.average_per_payment+'</b></div>'+
+  '<div class="row"><span>Projected yearly</span><b>Rs. '+r.projected_yearly+'</b></div>';
+}
+async function pay(){
+ const amount=parseFloat(document.getElementById('amt').value);
+ if(!amount||amount<=0){document.getElementById('msg').textContent='Enter a valid amount';return}
+ const step=parseInt(document.getElementById('step').value);
+ const d=await (await fetch('/pay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount,step})})).json();
+ document.getElementById('msg').textContent='Paid Rs. '+d.paid+' -> Rs. '+d.rounded+' | Saved Rs. '+d.saved;
+ document.getElementById('amt').value=''; load();
+}
+async function setGoal(){
+ const name=document.getElementById('gname').value;
+ const target=parseFloat(document.getElementById('gtarget').value);
+ if(!name||!target||target<=0){return}
+ await fetch('/goal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,target})});
+ load();
+}
+async function withdraw(){
+ const amount=parseFloat(document.getElementById('wamt').value);
+ const d=await (await fetch('/withdraw',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount})})).json();
+ document.getElementById('wmsg').textContent=d.ok?('Withdrawn. New balance Rs. '+d.balance):d.error;
+ document.getElementById('wamt').value=''; load();
+}
+function exportCsv(){window.location='/export/'+month+'?token='+TOKEN}
+load();
+</script><div class="card"><b>Daily savings (last 30 days)</b>
+ <div id="chart" style="display:flex;align-items:flex-end;gap:4px;height:140px;margin-top:10px"></div>
+ <div id="chartnote" style="font-size:12px;color:#666;margin-top:6px"></div></div>
+<script>
+async function drawChart(){
+ const d=await (await fetch('/daily')).json();
+ const max=Math.max(1,...d.saved);
+ const box=document.getElementById('chart'); box.innerHTML='';
+ d.saved.forEach((v,i)=>{
+  const b=document.createElement('div');
+  b.style.cssText='flex:1;background:#0b7a4b;border-radius:3px 3px 0 0;height:'+(v/max*100)+'%';
+  b.title=d.days[i]+': Rs. '+v; box.appendChild(b);
+ });
+ document.getElementById('chartnote').textContent=d.days.length+' day(s) shown. Hover a bar for the amount.';
+}
+drawChart();
+</script><div class="card" id="authcard" style="display:none">
+ <b>Login to RoundSave</b>
+ <input id="u" placeholder="Username">
+ <input id="p" type="password" placeholder="Password">
+ <button onclick="doAuth('/login')">Login</button>
+ <button class="alt" onclick="doAuth('/register')">Create new account</button>
+ <div class="msg" id="amsg"></div>
+ <div style="font-size:12px;color:#666;margin-top:8px">Demo account: demo / demo123</div>
+</div>
+<div class="card" id="logoutcard" style="display:none">
+ <button class="alt" onclick="logout()">Logout</button>
+</div><script>
+let TOKEN = sessionStorage.getItem('rs_token') || '';
+const _fetch = window.fetch;
+window.fetch = function(url, opts){
+ opts = opts || {};
+ opts.headers = Object.assign({}, opts.headers || {}, {'X-Token': TOKEN});
+ return _fetch(url, opts).then(function(r){
+  if (r.status === 401) { showAuth(); }
+  return r;
+ });
+};
+function showAuth(){
+ document.getElementById('authcard').style.display = 'block';
+ document.getElementById('logoutcard').style.display = 'none';
+}
+function showApp(){
+ document.getElementById('authcard').style.display = 'none';
+ document.getElementById('logoutcard').style.display = 'block';
+ load(); drawChart();
+}
+async function doAuth(path){
+ const username = document.getElementById('u').value;
+ const password = document.getElementById('p').value;
+ const d = await (await _fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username, password})})).json();
+ if (d.ok) { TOKEN = d.token; sessionStorage.setItem('rs_token', TOKEN); showApp(); }
+ else { document.getElementById('amsg').textContent = d.error; }
+}
+function logout(){ sessionStorage.removeItem('rs_token'); TOKEN=''; location.reload(); }
+if (TOKEN) { showApp(); } else { showAuth(); }
+</script></body></html>
+
